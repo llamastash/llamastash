@@ -42,7 +42,8 @@ curl -fsSL https://llamastash.dev/install.ps1 | head -1
 | Channel | Check | Expect |
 |---|---|---|
 | crates.io | `curl -s -A "release-check" https://crates.io/api/v1/crates/llamastash \| jq '.crate.max_stable_version'` | `X.Y.Z` (the API needs a User-Agent) |
-| Homebrew tap | `curl -s https://raw.githubusercontent.com/llamastash/homebrew-llamastash/main/Formula/llamastash.rb \| grep -E '^  (version\|url)'` | `version "X.Y.Z"` and a `vX.Y.Z` url |
+| Homebrew core | `curl -s https://formulae.brew.sh/api/formula/llamastash.json \| jq .versions.stable` | `X.Y.Z`, but homebrew-core bumps it on its own schedule, so a lag of hours to days is normal and not a failed release |
+| Homebrew tap (backup) | `curl -s https://raw.githubusercontent.com/llamastash/homebrew-llamastash/main/Formula/llamastash.rb \| grep -E '^  (version\|url)'` | `version "X.Y.Z"` and a `vX.Y.Z` url |
 | Scoop bucket | `curl -s https://raw.githubusercontent.com/llamastash/scoop-llamastash/main/llamastash.json \| jq .version` | `X.Y.Z` |
 | AUR source | `curl -s "https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h=llamastash" \| grep -m1 pkgver=` | `pkgver=X.Y.Z` |
 | AUR bin | same with `h=llamastash-bin` | `pkgver=X.Y.Z` |

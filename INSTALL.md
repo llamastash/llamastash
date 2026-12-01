@@ -26,10 +26,16 @@ curl -fsSL https://github.com/llamastash/llamastash/releases/latest/download/ins
 ### Option 2 — Homebrew (macOS + Linuxbrew)
 
 ```bash
-brew install llamastash/llamastash/llamastash
+brew install llamastash
 ```
 
-The brew tap is the recommended path on Apple Silicon — it installs a code-signed bottle and `brew upgrade` keeps you current. On Linux, Homebrew works but the install-script path is the lighter-weight default.
+The formula is in homebrew-core, with prebuilt bottles for macOS arm64 and Linux (arm64, x86_64). It is the recommended path on Apple Silicon, and `brew upgrade` keeps you current. On Linux, Homebrew works but the install-script path is the lighter-weight default.
+
+The project tap stays as a backup. Use it if the homebrew-core formula is behind the latest release, or on an Intel Mac, where homebrew-core has no bottle and builds from source with Rust. The tap installs the prebuilt release binary:
+
+```bash
+brew install llamastash/llamastash/llamastash
+```
 
 ### Option 3 — Arch Linux (AUR)
 
@@ -119,11 +125,11 @@ scoop bucket add llamastash https://github.com/llamastash/scoop-llamastash
 scoop install llamastash
 ```
 
-The bucket repo at [`llamastash/scoop-llamastash`](https://github.com/llamastash/scoop-llamastash) is auto-published on every tag by the `publish-scoop` job in `.github/workflows/release.yml` — same shape as the Homebrew tap publication. `scoop update llamastash` picks up new releases automatically. Scoop downloads the Windows `.zip` from the GitHub Release referenced by the manifest, SHA-256-verifies it, and shims `llamastash.exe` onto the user PATH. The manifest template stays in this repo at `deployment/scoop/llamastash.json.template` so updates are visible in `git log` here, not just on the bucket side.
+The bucket repo at [`llamastash/scoop-llamastash`](https://github.com/llamastash/scoop-llamastash) is auto-published on every tag by the `publish-scoop` job in `.github/workflows/release.yml` — same shape as the backup Homebrew tap publication. `scoop update llamastash` picks up new releases automatically. Scoop downloads the Windows `.zip` from the GitHub Release referenced by the manifest, SHA-256-verifies it, and shims `llamastash.exe` onto the user PATH. The manifest template stays in this repo at `deployment/scoop/llamastash.json.template` so updates are visible in `git log` here, not just on the bucket side.
 
 ### Platform notes
 
-**macOS Apple Silicon.** Use Homebrew where you can — it gets you a code-signed bottle automatically. The install script and `cargo install` paths also work cleanly.
+**macOS Apple Silicon.** Use Homebrew where you can — it gets you a prebuilt bottle automatically. The install script and `cargo install` paths also work cleanly.
 
 **macOS Intel.** All paths work. GPU acceleration is unavailable; init will install a CPU-only `llama-server`.
 
@@ -176,7 +182,7 @@ Prefer the channel the user's environment already provides:
 
 ```bash
 # macOS (Homebrew detected)
-brew install llamastash/llamastash/llamastash
+brew install llamastash
 
 # Linux / generic
 curl -fsSL https://llamastash.dev/install.sh | sh

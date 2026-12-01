@@ -59,7 +59,7 @@ curl -fsSL https://llamastash.dev/install.sh | sh
 irm https://llamastash.dev/install.ps1 | iex
 
 # Homebrew (macOS + Linuxbrew)
-brew install llamastash/llamastash/llamastash
+brew install llamastash
 
 # Arch Linux (AUR — pick one)
 yay -S llamastash       # source build

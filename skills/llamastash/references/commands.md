@@ -8,7 +8,7 @@ Agent-facing command reference. Prefer the JSON forms documented here.
 
 ```bash
 # macOS
-brew install llamastash/llamastash/llamastash
+brew install llamastash
 
 # Linux
 curl -fsSL https://llamastash.dev/install.sh | sh

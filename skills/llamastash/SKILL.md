@@ -39,7 +39,7 @@ If `llamastash` is missing or not configured yet, bring it up in this order:
 
    ```bash
    # macOS
-   brew install llamastash/llamastash/llamastash
+   brew install llamastash
 
    # Linux
    curl -fsSL https://llamastash.dev/install.sh | sh
