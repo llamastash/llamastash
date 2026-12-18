@@ -52,7 +52,7 @@ LLAMASTASH_STATE_DIR=/tmp/llamastash-dev cargo run -- daemon start
 LLAMASTASH_STATE_DIR=/tmp/llamastash-dev cargo run -- list
 ```
 
-The daemon allocates its own control-plane port if `48134` is taken (random in `41100..=41300`); concurrent state dirs never collide. If something is wedged and the normal `daemon stop` won't go through, `cargo run -- daemon stop --force` falls back to a PID-targeted signal; alternatively, delete `runtime.json` and `daemon.pid` in the state dir — the next `daemon start` re-binds clean.
+The daemon tries control ports `48134` through `48139` in order. If all six are in use, the OS assigns a free loopback port. Each instance records its address in its own `runtime.json`. If something is wedged and the normal `daemon stop` won't go through, `cargo run -- daemon stop --force` falls back to a PID-targeted signal; alternatively, delete `runtime.json` and `daemon.pid` in the state dir — the next `daemon start` re-binds clean.
 
 ## Code conventions
 

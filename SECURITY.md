@@ -24,10 +24,9 @@ permissions on the daemon's state directory; the proxy is not — its
 protection is the loopback bind, the checks below, and (on a LAN bind)
 its bearer key:
 
-- **Control plane** (JSON-RPC for the CLI / TUI): bound on
-  `127.0.0.1:48134` (with a small port-scan window if the slot is
-  taken; deliberately above IANA's registered range and outside the
-  `1143x` proxy family). **Always loopback** — there is no host knob.
+- **Control plane** (JSON-RPC for the CLI / TUI): bound to
+  `127.0.0.1` on the first free port in `48134`–`48139`, or an OS-assigned
+  port if all six are in use. **Always loopback** — there is no host knob.
   Every request except `GET /health` carries a `Bearer` token
   validated in constant time. The token is 32 bytes of OS randomness,
   generated fresh on each daemon start, and written to

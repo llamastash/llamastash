@@ -32,18 +32,11 @@ use crate::ipc::protocol::{
 };
 use crate::util::http_auth::extract_bearer;
 
-/// Default control-plane port. Above IANA's registered band
-/// (1–49151) and below the ephemeral range (49152+ on Linux), so it
-/// does not collide with dynamic allocations or common services.
-/// Deliberately outside the `11434`–`11440` proxy family, so a proxy
-/// scan never walks over the daemon's listener. Clients read the URL
-/// from `runtime.json`, not this port.
+/// Keep the preferred control ports outside the proxy's scan window.
+/// Clients discover the actual address through `runtime.json`.
 pub const DEFAULT_CONTROL_PORT: u16 = 48134;
 
-/// How many ports above [`DEFAULT_CONTROL_PORT`] the listener will
-/// probe for a free slot before giving up. Matches the proxy
-/// listener's scan window so port-collision failure modes stay
-/// symmetric between the two listeners.
+/// How many ports above the default to try before asking the OS for a port.
 pub const DEFAULT_PORT_SCAN_MAX_OFFSET: u16 = 5;
 
 /// Maximum request body the control plane will accept on a single
@@ -119,18 +112,45 @@ pub enum BindResult {
   },
 }
 
-/// Bind the control-plane listener with the default scan window
-/// applied. When the caller passed port 0, the bound address carries
-/// the kernel-assigned port. Caller owns logging and lifecycle.
-pub async fn bind(addr: SocketAddr) -> BindResult {
-  match bind_with_scan(addr, DEFAULT_PORT_SCAN_MAX_OFFSET).await {
-    BindOutcome::Bound(listener) => {
-      let bound = listener.local_addr().unwrap_or(addr);
-      BindResult::Bound {
-        listener,
-        addr: bound,
+// Mirrored WSL networking can reserve the whole window on Windows.
+// Keep the socket open from allocation through serving to avoid a bind race.
+async fn bind_preferred(base: SocketAddr, max_offset: u16) -> BindOutcome {
+  match bind_with_scan(base, max_offset).await {
+    BindOutcome::AllPortsInUse { last_addr } => {
+      log::info!(
+        "control plane: ports {}..={} busy, requesting an ephemeral port",
+        base.port(),
+        last_addr.port()
+      );
+      let addr = loopback_addr(0);
+      match TcpListener::bind(addr).await {
+        Ok(listener) => BindOutcome::Bound(listener),
+        Err(error) => BindOutcome::Failed { addr, error },
       }
     }
+    outcome => outcome,
+  }
+}
+
+/// Only the default control-plane window falls back to an ephemeral port.
+/// Return the address of the live socket for `runtime.json`.
+pub async fn bind(requested: SocketAddr) -> BindResult {
+  let outcome = if requested == loopback_addr(DEFAULT_CONTROL_PORT) {
+    bind_preferred(requested, DEFAULT_PORT_SCAN_MAX_OFFSET).await
+  } else {
+    bind_with_scan(requested, DEFAULT_PORT_SCAN_MAX_OFFSET).await
+  };
+  match outcome {
+    BindOutcome::Bound(listener) => match listener.local_addr() {
+      Ok(bound) => BindResult::Bound {
+        listener,
+        addr: bound,
+      },
+      Err(error) => BindResult::Failed {
+        addr: requested,
+        error: error.to_string(),
+      },
+    },
     BindOutcome::AllPortsInUse { last_addr } => BindResult::AllPortsInUse { last_addr },
     BindOutcome::Failed { addr, error } => {
       let msg: String = error.to_string().chars().take(256).collect();
@@ -419,6 +439,19 @@ mod tests {
         panic!("ephemeral bind should succeed in tests")
       }
     }
+  }
+
+  #[tokio::test]
+  async fn exhausted_preferred_window_falls_back_to_loopback() {
+    let occupied = TcpListener::bind(loopback_addr(0)).await.unwrap();
+    let busy = occupied.local_addr().unwrap();
+    let BindOutcome::Bound(listener) = bind_preferred(busy, 0).await else {
+      panic!("expected an ephemeral fallback when the only candidate is busy");
+    };
+    let bound = listener.local_addr().unwrap();
+    assert_eq!(bound.ip(), busy.ip());
+    assert_ne!(bound.port(), 0);
+    assert_ne!(bound, busy);
   }
 
   #[tokio::test]
