@@ -16,11 +16,8 @@
 # ~16 s local run. A 3-4 core CI runner never reaches 8 anyway.
 [test-groups]
 daemon-bound = { max-threads = 8 }
-# `session_cli`, `cli_integration_test`, `cli_bench` and `cli_delete` boot their daemons through the CLI, and a CLI daemon binds the
-# control plane on `DEFAULT_CONTROL_PORT` and only probes 5 ports above it. That
-# one window is shared by every daemon on the host — including a developer's own
-# running daemon — so a sixth daemon at once exits 71 before binding. Four leaves
-# room for the developer's daemon plus a spare.
+# Leave room in the preferred control-port window for a developer's
+# daemon so CLI tests normally exercise the fixed ports.
 control-plane-bound = { max-threads = 4 }
 
 [[profile.default.overrides]]
