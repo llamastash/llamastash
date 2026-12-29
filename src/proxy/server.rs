@@ -168,7 +168,7 @@ enum BindOutcome {
 ///   privileged-port case, but the scan window is all > 1024, so this
 ///   only meaningfully changes Windows; advancing is harmless either
 ///   way because an exhausted scan still reports the error.)
-fn is_retriable_bind_error(e: &std::io::Error) -> bool {
+pub(crate) fn is_retriable_bind_error(e: &std::io::Error) -> bool {
   matches!(
     e.kind(),
     std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied

@@ -26,7 +26,7 @@ its bearer key:
 
 - **Control plane** (JSON-RPC for the CLI / TUI): bound to
   `127.0.0.1` on the first free port in `48134`–`48139`, or an OS-assigned
-  port if all six are in use. **Always loopback** — there is no host knob.
+  port if all six are in use or reserved. **Always loopback** — there is no host knob.
   Every request except `GET /health` carries a `Bearer` token
   validated in constant time. The token is 32 bytes of OS randomness,
   generated fresh on each daemon start, and written to

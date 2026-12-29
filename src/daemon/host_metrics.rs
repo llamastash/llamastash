@@ -261,6 +261,8 @@ pub fn spawn(
     };
     sys.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
     let mut components = cpu_components();
+    // Cache the detected backend so each tick spawns only its vendor tool,
+    // not the full probe chain.
     let mut info = gpu::probe();
     let mut last_full_probe = std::time::Instant::now();
     while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(interval) {
@@ -269,6 +271,8 @@ pub fn spawn(
       if let Some(sensors) = components.as_mut() {
         sensors.refresh(true);
       }
+      // Catches hotplug and late driver loads. No backend is skipped, since
+      // every one (CpuOnly included) can change.
       if due_for_reprobe(last_full_probe.elapsed(), reprobe) {
         last_full_probe = std::time::Instant::now();
         info = gpu::probe();
@@ -953,7 +957,7 @@ mod tests {
   /// Regression: the re-probe period was once counted in sampler ticks,
   /// so raising `metrics_interval_secs` silently multiplied it. The
   /// decision must read elapsed wall-clock and nothing else — asserted
-  /// on the pure helper because a real `probe_gpu_full` costs hundreds
+  /// on the pure helper because a real `gpu::probe` costs hundreds
   /// of ms (seconds on macOS), which makes counting live probes a race.
   #[test]
   fn reprobe_is_due_purely_on_elapsed_wall_clock() {

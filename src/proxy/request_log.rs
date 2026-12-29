@@ -888,12 +888,12 @@ impl Totals {
       errors: self.errors,
       avg_duration_ms: self.duration_ms_sum.checked_div(self.timed),
       avg_ttfb_ms: self.ttfb_ms_sum.checked_div(self.timed),
-      tokens_per_second_avg: (self.tps_n > 0).then(|| self.tps_sum / self.tps_n as f64),
+      tokens_per_second_avg: (self.tps_n > 0).then_some(self.tps_sum / self.tps_n as f64),
       prefill_tokens_per_second: (self.prefill_seconds > 0.0)
-        .then(|| self.prefill_tokens as f64 / self.prefill_seconds),
+        .then_some(self.prefill_tokens as f64 / self.prefill_seconds),
       cached_tokens: self.cached_tokens,
       cache_hit_ratio: (self.cached_prompt_tokens > 0)
-        .then(|| self.cached_tokens as f64 / self.cached_prompt_tokens as f64),
+        .then_some(self.cached_tokens as f64 / self.cached_prompt_tokens as f64),
       // `RequestLog::tail` fills this for a model scope; a single set of
       // totals has no notion of "the newest launch".
       tokens_per_second_session: None,

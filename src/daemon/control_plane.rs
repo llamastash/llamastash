@@ -30,6 +30,7 @@ use crate::ipc::methods::dispatch_request;
 use crate::ipc::protocol::{
   ErrorCode, ErrorObject, Request as RpcRequest, Response as RpcResponse,
 };
+use crate::proxy::server::is_retriable_bind_error;
 use crate::util::http_auth::extract_bearer;
 
 /// Keep the preferred control ports outside the proxy's scan window.
@@ -64,7 +65,7 @@ enum BindOutcome {
 }
 
 /// Walk `[port, port + max_offset]` looking for a free slot.
-/// `AddrInUse` advances. Every other error is fatal.
+/// A busy or OS-reserved port advances. Every other error is fatal.
 async fn bind_with_scan(base: SocketAddr, max_offset: u16) -> BindOutcome {
   let mut last_addr = base;
   for offset in 0..=max_offset {
@@ -75,7 +76,7 @@ async fn bind_with_scan(base: SocketAddr, max_offset: u16) -> BindOutcome {
     last_addr = candidate;
     match TcpListener::bind(&candidate).await {
       Ok(l) => return BindOutcome::Bound(l),
-      Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
+      Err(e) if is_retriable_bind_error(&e) => continue,
       Err(error) => {
         return BindOutcome::Failed {
           addr: candidate,
@@ -112,13 +113,13 @@ pub enum BindResult {
   },
 }
 
-// Mirrored WSL networking can reserve the whole window on Windows.
+// Hyper-V or mirrored WSL networking can take the whole window on Windows.
 // Keep the socket open from allocation through serving to avoid a bind race.
 async fn bind_preferred(base: SocketAddr, max_offset: u16) -> BindOutcome {
   match bind_with_scan(base, max_offset).await {
     BindOutcome::AllPortsInUse { last_addr } => {
       log::info!(
-        "control plane: ports {}..={} busy, requesting an ephemeral port",
+        "control plane: ports {}..={} busy or reserved, requesting an ephemeral port",
         base.port(),
         last_addr.port()
       );
@@ -452,6 +453,32 @@ mod tests {
     assert_eq!(bound.ip(), busy.ip());
     assert_ne!(bound.port(), 0);
     assert_ne!(bound, busy);
+  }
+
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn reserved_preferred_window_falls_back_to_loopback() {
+    // A privileged port gives the same error kind as a Windows reserved port.
+    let reserved = loopback_addr(1);
+    match TcpListener::bind(reserved).await {
+      Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {}
+      _ => return, // root, or a host that lets any user bind low ports
+    }
+    let BindOutcome::Bound(listener) = bind_preferred(reserved, 0).await else {
+      panic!("expected an ephemeral fallback when the only candidate is reserved");
+    };
+    assert!(listener.local_addr().unwrap().ip().is_loopback());
+  }
+
+  #[tokio::test]
+  async fn bind_does_not_fall_back_for_a_non_default_port() {
+    // The scan cannot go past 65535, so one held port exhausts the window.
+    let last = loopback_addr(u16::MAX);
+    let _held = TcpListener::bind(last).await;
+    assert!(matches!(
+      bind(last).await,
+      BindResult::AllPortsInUse { last_addr } if last_addr == last
+    ));
   }
 
   #[tokio::test]

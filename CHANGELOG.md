@@ -6,8 +6,8 @@
 
 ### Fixed
 
-- The daemon can start even when all six default control ports are in use, including on Windows with WSL mirrored networking.
-- Slow system metrics queries no longer stall the daemon and proxy, including blocked Windows temperature queries.
+- The daemon can start even when all six default control ports are in use or reserved by Windows, as Hyper-V, WSL and Docker Desktop can do. ([#140](https://github.com/llamastash/llamastash/pull/140))
+- Slow system metrics queries no longer stall the daemon and proxy, including blocked Windows temperature queries. ([#142](https://github.com/llamastash/llamastash/pull/142))
 
 ## [0.12.1] — 2026-11-23
 

@@ -123,10 +123,10 @@ pub struct DaemonOptions {
   /// JSON-RPC server binds here. `0`
   /// means "let the kernel pick" (used by tests for collision
   /// isolation); production wiring uses
-  /// [`control_plane::DEFAULT_CONTROL_PORT`] with a small scan window
-  /// for fallback. The bound address + bearer token are written to
-  /// `runtime.json` at startup so attaching CLI / TUI clients can
-  /// discover them.
+  /// [`control_plane::DEFAULT_CONTROL_PORT`] with a small scan window,
+  /// then a kernel-picked port if the whole window is taken. The bound
+  /// address + bearer token are written to `runtime.json` at startup so
+  /// attaching CLI / TUI clients can discover them.
   pub control_plane_port: u16,
   /// `daemon start --force`: came up despite an *indicated* backend failing
   /// its precheck (its binary is missing and nothing else can launch).
@@ -613,7 +613,7 @@ pub async fn run_foreground(opts: DaemonOptions) -> Result<StartOutcome> {
     } => (control_listener, control_bound),
     BindResult::AllPortsInUse { last_addr } => {
       return Err(anyhow!(
-        "control plane: ports {}..={} all in use; cannot start daemon",
+        "control plane: ports {}..={} all in use or reserved; cannot start daemon",
         opts.control_plane_port,
         last_addr.port()
       ));
