@@ -9,6 +9,10 @@
 - The daemon can start even when all six default control ports are in use or reserved by Windows, as Hyper-V, WSL and Docker Desktop can do. ([#140](https://github.com/llamastash/llamastash/pull/140))
 - Slow system metrics queries no longer stall the daemon and proxy, including blocked Windows temperature queries. ([#142](https://github.com/llamastash/llamastash/pull/142))
 
+### Security
+
+- serde_json 1.0.154 → 1.0.157, clearing [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650): a crafted JSON body can overflow the stack. The same update clears [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649) (a `RawValue` read from a map skips JSON validation) and [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659) (undefined behaviour on a `bool` map key).
+
 ## [0.12.1] — 2026-11-23
 
 A patch release with one proxy fix and one security update. If a proxy auto-start passes the memory check and then dies while it loads, LlamaStash now tries to unload idle auto-started models and retry the launch once before it falls back to a different model. A readiness timeout, a stop, or a launch that dies within 5 seconds unloads nothing. The `url` crate moves to 2.5.9 to clear RUSTSEC-2026-0592.
