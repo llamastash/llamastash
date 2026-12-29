@@ -504,6 +504,8 @@ The daemon runs a vendor probe chain at startup and again on a slow timer (`gpu.
 
 ### Per-tick refresh
 
+A dedicated host metrics thread samples the OS and GPU and publishes completed readings through a bounded channel. Slow system calls leave the last snapshot available (initially `unsampled`). The daemon logs a warning when a reading runs more than five seconds late. IPC, proxy handling and shutdown can proceed without waiting for that thread. On Windows, sysinfo exposes only a generic ACPI thermal zone labelled `Computer`. It cannot identify a CPU package, so the sampler skips that WMI query and leaves `cpu_temp_c` unset.
+
 A separate cheap path (`refresh_active`) runs on every host-metrics sampler tick (`daemon.metrics_interval_secs`, default 1 Hz). It only re-probes backends that have **live** fields to update (NVIDIA on every platform; AMD ROCm on Linux). DXGI-sourced AMD on Windows, Apple Metal, Unknown, and CpuOnly all return `None` so the sampler preserves the last snapshot and skips per-tick subprocess spawns entirely.
 
 ### DXGI shortcomings (Windows AMD / Intel)

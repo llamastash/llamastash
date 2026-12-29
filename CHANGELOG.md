@@ -7,6 +7,7 @@
 ### Fixed
 
 - The daemon can start even when all six default control ports are in use, including on Windows with WSL mirrored networking.
+- Slow system metrics queries no longer stall the daemon and proxy, including blocked Windows temperature queries.
 
 ## [0.12.1] — 2026-11-23
 
