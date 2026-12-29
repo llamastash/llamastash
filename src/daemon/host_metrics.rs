@@ -192,8 +192,11 @@ pub async fn sample_priming(prime_delay: Duration) -> HostMetricsSnapshot {
   tokio::time::sleep(prime_delay).await;
   sys.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
   sys.refresh_memory();
-  let components = Components::new_with_refreshed_list().ok();
-  build_snapshot(&sys, components.as_ref(), probe_gpu_full().await)
+  let components = cpu_components();
+  let info = tokio::task::spawn_blocking(gpu::probe)
+    .await
+    .unwrap_or(GpuInfo::CpuOnly);
+  build_snapshot(&sys, components.as_ref(), info)
 }
 
 /// Cells produced by [`spawn`]. The aggregated [`HostMetricsSnapshot`]
@@ -248,18 +251,7 @@ pub fn spawn(
   reprobe: Option<Duration>,
 ) -> SamplerHandles {
   let interval = interval.max(MIN_TICK);
-  let snapshot = Arc::new(RwLock::new(HostMetricsSnapshot {
-    gpu_backend: HostMetricsSnapshot::UNINITIALIZED_BACKEND.into(),
-    ..HostMetricsSnapshot::default()
-  }));
-  let gpu = Arc::new(RwLock::new(GpuInfo::CpuOnly));
-  let snapshot_for_task = Arc::clone(&snapshot);
-  let gpu_for_task = Arc::clone(&gpu);
-  // Route through `spawn_supervised` so a panic in the loop body (a
-  // misbehaving sysinfo refresh, a GPU probe parser bug) surfaces in
-  // the daemon log instead of silently freezing the snapshot for the
-  // lifetime of the daemon.
-  super::supervisor::spawn_supervised("host_metrics_sampler", async move {
+  spawn_reader(shutdown, interval, move |stop, readings| {
     let mut sys = match System::new_with_specifics(host_refresh_kind()) {
       Ok(sys) => sys,
       Err(e) => {
@@ -267,90 +259,103 @@ pub fn spawn(
         return;
       }
     };
-    // Prime sysinfo's CPU delta on first refresh.
     sys.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
-    // One long-lived `Components` refreshed in place: the constructor
-    // already calls `refresh(true)`, so a rebuild on every tick would walk
-    // /sys/class/hwmon twice and allocate each time.
-    let mut components = Components::new_with_refreshed_list().ok();
-    // Cache the detected GPU backend so we only spawn the matching
-    // vendor tool each tick instead of running the full
-    // nvidia→amd→metal→vulkan chain every second. Hotplug / late
-    // driver loads are caught by the periodic full re-probe below.
-    let mut info = tokio::select! {
-      _ = shutdown.wait_until_triggered() => return,
-      result = probe_gpu_full() => result,
-    };
-    // Elapsed-time based, not tick-counted: the tick cadence is user
-    // configurable, so counting ticks would scale the re-probe period
-    // by `metrics_interval_secs`.
-    let mut last_full_probe = tokio::time::Instant::now();
-    loop {
-      tokio::select! {
-        _ = shutdown.wait_until_triggered() => return,
-        _ = tokio::time::sleep(interval) => {}
-      }
+    let mut components = cpu_components();
+    let mut info = gpu::probe();
+    let mut last_full_probe = std::time::Instant::now();
+    while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(interval) {
       sys.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
       sys.refresh_memory();
-      // `refresh(true)` updates values and prunes sensors that
-      // vanished since the last tick (hot-removed cards / drivers).
-      if let Some(components) = components.as_mut() {
-        components.refresh(true);
+      if let Some(sensors) = components.as_mut() {
+        sensors.refresh(true);
       }
-      // Periodic full re-probe: catches hotplug, a late driver load,
-      // and CpuOnly → detected once the vendor tool appears. Users who
-      // don't want the spawns set `gpu.reprobe_interval_secs: 0`; there
-      // is deliberately no extra per-backend skip, since every backend
-      // (CpuOnly included) can transition.
-      let now = tokio::time::Instant::now();
-      if due_for_reprobe(now.duration_since(last_full_probe), reprobe) {
-        last_full_probe = now;
-        info = probe_gpu_full().await;
+      if due_for_reprobe(last_full_probe.elapsed(), reprobe) {
+        last_full_probe = std::time::Instant::now();
+        info = gpu::probe();
         #[cfg(test)]
         FULL_REPROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
       }
-      if let Some(refreshed) = refresh_active_gpu(info.clone()).await {
+      if let Some(refreshed) = gpu::refresh_active(&info) {
         info = refreshed;
       }
       let next = build_snapshot(&sys, components.as_ref(), info.clone());
-      *snapshot_for_task.write().await = next;
-      // Without this, `ctx.gpu` stays pinned to the startup snapshot
-      // even after the sampler detects a new device.
-      *gpu_for_task.write().await = info.clone();
+      if readings.blocking_send((next, info.clone())).is_err() {
+        break;
+      }
+    }
+  })
+}
+
+fn cpu_components() -> Option<Components> {
+  // sysinfo on Windows only returns an ACPI zone labelled "Computer".
+  // It cannot match a CPU package and its WMI enumeration waits indefinitely.
+  if cfg!(windows) {
+    return None;
+  }
+  Components::new_with_refreshed_list().ok()
+}
+
+type Reading = (HostMetricsSnapshot, GpuInfo);
+
+fn spawn_reader(
+  shutdown: ShutdownToken,
+  interval: Duration,
+  reader: impl FnOnce(std::sync::mpsc::Receiver<()>, tokio::sync::mpsc::Sender<Reading>)
+    + Send
+    + 'static,
+) -> SamplerHandles {
+  let handles = SamplerHandles {
+    snapshot: Arc::new(RwLock::new(HostMetricsSnapshot {
+      gpu_backend: HostMetricsSnapshot::UNINITIALIZED_BACKEND.into(),
+      ..HostMetricsSnapshot::default()
+    })),
+    gpu: Arc::new(RwLock::new(GpuInfo::CpuOnly)),
+    interval,
+  };
+  // System calls can stall indefinitely. One dedicated thread bounds the
+  // work in flight and lets Tokio shut down even if that thread is stuck.
+  let (stop, stopped) = std::sync::mpsc::channel();
+  let (send, mut readings) = tokio::sync::mpsc::channel(1);
+  if let Err(e) = std::thread::Builder::new()
+    .name("host-metrics".into())
+    .spawn(move || reader(stopped, send))
+  {
+    log::warn!("host metrics sampler disabled: {e}");
+    return handles;
+  }
+
+  let live = handles.clone();
+  super::supervisor::spawn_supervised("host_metrics_sampler", async move {
+    // Dropping the sender wakes recv_timeout even on a long sampling interval.
+    let _stop = stop;
+    let mut warned = false;
+    loop {
+      tokio::select! {
+        biased;
+        _ = shutdown.wait_until_triggered() => return,
+        reading = readings.recv() => {
+          let Some((snapshot, gpu)) = reading else {
+            log::warn!("host metrics reader stopped");
+            return;
+          };
+          *live.snapshot.write().await = snapshot;
+          *live.gpu.write().await = gpu;
+          warned = false;
+        }
+        _ = tokio::time::sleep(interval.saturating_add(Duration::from_secs(5))), if !warned => {
+          log::warn!("host metrics delayed by over 5s; keeping the last snapshot");
+          warned = true;
+        }
+      }
     }
   });
-  SamplerHandles {
-    snapshot,
-    gpu,
-    interval,
-  }
+  handles
 }
 
 fn host_refresh_kind() -> RefreshKind {
   RefreshKind::nothing()
     .with_cpu(CpuRefreshKind::nothing().with_usage())
     .with_memory(MemoryRefreshKind::everything())
-}
-
-/// Full vendor-chain probe on the blocking pool. Used at sampler
-/// startup and on the periodic hotplug pass; the per-tick fast path
-/// is [`refresh_active_gpu`].
-async fn probe_gpu_full() -> GpuInfo {
-  tokio::task::spawn_blocking(gpu::probe)
-    .await
-    .unwrap_or(GpuInfo::CpuOnly)
-}
-
-/// Per-tick GPU refresh on the blocking pool. Spawns only the
-/// vendor tool matching the previously-detected backend (or none,
-/// for CpuOnly / AppleMetal / Unknown). Returns `None` when the
-/// active backend has no live metrics — the caller keeps the prior
-/// snapshot rather than overwriting with a fresh probe result.
-async fn refresh_active_gpu(prev: GpuInfo) -> Option<GpuInfo> {
-  tokio::task::spawn_blocking(move || gpu::refresh_active(&prev))
-    .await
-    .ok()
-    .flatten()
 }
 
 fn build_snapshot(
@@ -817,6 +822,50 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn stalled_reader_cannot_block_the_runtime_or_hold_the_snapshot_on_shutdown() {
+    let token = ShutdownToken::new();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, stall) = std::sync::mpsc::channel();
+    let (finished, exited) = tokio::sync::oneshot::channel();
+    let handles = spawn_reader(token.clone(), Duration::from_secs(60), move |stop, tx| {
+      let snap = HostMetricsSnapshot {
+        ram_total_bytes: 123,
+        ..Default::default()
+      };
+      tx.blocking_send((snap, GpuInfo::CpuOnly)).unwrap();
+      entered.send(()).unwrap();
+      let released = stall.recv_timeout(Duration::from_secs(4)).is_ok();
+      let disconnected = matches!(
+        stop.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+      );
+      finished
+        .send((released, disconnected, tx.is_closed()))
+        .unwrap();
+    });
+    started.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+      while handles.snapshot.read().await.ram_total_bytes != 123 {
+        tokio::task::yield_now().await;
+      }
+      token.trigger();
+      while Arc::strong_count(&handles.snapshot) > 1 {
+        tokio::task::yield_now().await;
+      }
+    })
+    .await
+    .expect("shutdown must not wait on a system call");
+    release.send(()).unwrap();
+    assert_eq!(exited.await.unwrap(), (true, true, true));
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_skips_non_cpu_acpi_zones() {
+    assert!(cpu_components().is_none());
+  }
+
+  #[tokio::test]
   async fn spawn_task_exits_when_shutdown_token_fires() {
     // Triggering the token must terminate the task and release its Arc
     // clones, dropping the strong count back to 1. Removing the
@@ -830,10 +879,6 @@ mod tests {
     // Give the task a moment to enter its loop and clone both Arcs.
     tokio::time::sleep(Duration::from_millis(30)).await;
     token.trigger();
-    // The task may be parked inside spawn_blocking when the token
-    // fires; poll the strong count for up to ~1s. Both cells (host
-    // snapshot + live GpuInfo) should be released — checking either
-    // is sufficient since the sampler owns clones of both.
     let deadline = std::time::Instant::now() + Duration::from_secs(1);
     while (Arc::strong_count(&handles.snapshot) > 1 || Arc::strong_count(&handles.gpu) > 1)
       && std::time::Instant::now() < deadline
