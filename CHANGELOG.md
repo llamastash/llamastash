@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.12.2] — 2026-12-29
+
+A patch release with two daemon fixes, both found on Windows, and one security update. The daemon now starts when all six default control ports are in use or reserved: it asks the OS for a free loopback port instead of exiting with code 71. A system metrics query that hangs no longer stalls the daemon and the proxy, and the Windows temperature query that could hang is gone. The `serde_json` crate moves to 1.0.157 to clear three RustSec advisories, one of which lets a crafted JSON body overflow the stack. Homebrew installs now come from homebrew-core with `brew install llamastash`.
+
 ### Changed
 
 - Homebrew installs now use the homebrew-core formula: `brew install llamastash`. The `llamastash/llamastash` tap stays as a backup.
@@ -12,6 +16,13 @@
 ### Security
 
 - serde_json 1.0.154 → 1.0.157, clearing [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650): a crafted JSON body can overflow the stack. The same update clears [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649) (a `RawValue` read from a map skips JSON validation) and [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659) (undefined behaviour on a `bool` map key).
+
+### Contributors
+
+Thanks to everyone who shipped code in this release:
+
+- [@Zeno2019](https://github.com/Zeno2019): the control port fallback ([#140](https://github.com/llamastash/llamastash/pull/140)) and the metrics sampler that cannot stall the daemon ([#142](https://github.com/llamastash/llamastash/pull/142))
+- [@deepu105](https://github.com/deepu105): everything else
 
 ## [0.12.1] — 2026-11-23
 
